@@ -3,6 +3,6 @@ components:
     role: web
     path: /
     run:
-      port: 3000
+      port: 70000
       start: HOSTNAME=0.0.0.0 node server.js
       healthCheckPath: /api/health
