@@ -4,5 +4,5 @@ components:
     path: /
     run:
       port: 3000
-      start: HOSTNAME=0.0.0.0 node server.js
+      start: HOSTNAME=127.0.0.1 node server.js
       healthCheckPath: /api/health
