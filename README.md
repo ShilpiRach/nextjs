@@ -196,6 +196,7 @@ links, refreshes, the displayed image, and the custom not-found page.
 |---|---|
 | `/` | Prerendered landing page, deployment details, and optimized image |
 | `/dynamic` | Request-time SSR with a new rendered timestamp and runtime marker |
+| `/streaming` | Suspense loading content arrives before the delayed server-rendered section |
 | `/products/widget-1` | Dynamic App Router segment rendering `Widget 1` |
 | `/products/widget-2` | A second valid dynamic segment |
 | `/products/unknown` | HTTP 404 with `Next.js page not found` |
@@ -203,6 +204,8 @@ links, refreshes, the displayed image, and the custom not-found page.
 | `/api/health` | HTTP 200 JSON health and application identity; Builder readiness route |
 | `/health` | Compatibility JSON health endpoint |
 | `/middleware-check` | Page with `x-builder-apps-proxy: active` response header |
+| `/go-absolute` | Proxy sends a 307 to `/dynamic?from=proxy` on the same origin |
+| `/rewrite-me?q=example` | Proxy serves `/api/proxy-target` without a redirect and preserves `q`; the response also shows whether the rewrite-added `from` value arrived |
 | `/server-action` | Interactive greeting form backed by a React Server Action |
 | `/legacy` | HTTP 307 redirect to `/` |
 | `/missing-page` | HTTP 404 with the custom not-found page |
@@ -213,6 +216,13 @@ This is a running Next.js application, not a static export. Preserve its
 framework routing rather than applying a generic SPA fallback.
 Next.js 16 uses the `proxy.js` convention for the pre-render request behavior
 previously called middleware. The existing header name is intentionally retained.
+
+For a streaming check, run `node scripts/inspect-streaming.mjs <base-url>`
+against the running standalone server or the deployed app. The command reports
+when the loading and delayed HTML arrive. Use the timing gap to distinguish
+progressive delivery through ingress from a buffered response; seeing both
+markers in the completed HTML is not evidence of streaming. The two-second
+delay is simulated inside the route and needs no external data source.
 
 The form and JSON handlers are public and unauthenticated. The Server Action
 returns a demonstration greeting and does not persist data. It trims input

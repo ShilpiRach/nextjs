@@ -27,6 +27,7 @@ export default function Home() {
           Open dynamic SSR page
         </Link>
         <Link href="/products/widget-1">Open dynamic segment</Link>
+        <Link href="/streaming" prefetch={false}>Test streaming</Link>
         <Link href="/server-action">Test server action</Link>
         <Link href="/middleware-check">Test proxy</Link>
         <Link href="/api/version">View version route</Link>

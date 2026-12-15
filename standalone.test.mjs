@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
+import { inspectStreaming } from "./scripts/inspect-streaming.mjs";
 import { submitGreeting } from "./src/app/actions.js";
 
 // The standalone server emits production Flight errors, without development stack data.
@@ -167,6 +168,25 @@ test("standalone server serves framework routes, assets, images, and runtime SSR
   assert.equal(proxy.status, 200);
   assert.equal(proxy.headers.get("x-builder-apps-proxy"), "active");
   assert.ok((await proxy.text()).includes("Proxy check reached the App Router"));
+
+  await t.test("streams the Suspense fallback before the delayed HTML", async () => {
+    const result = await inspectStreaming(origin);
+    assert.ok(result.streamed, JSON.stringify(result));
+  });
+
+  await t.test("redirects and rewrites through Proxy and preserves the incoming query", async (t) => {
+    const proxyRedirect = await fetch(new URL("/go-absolute", origin), { redirect: "manual" });
+    assert.equal(proxyRedirect.status, 307);
+    assert.equal(new URL(proxyRedirect.headers.get("location"), origin).href, `${origin}/dynamic?from=proxy`);
+
+    const rewrite = await fetch(new URL("/rewrite-me?q=example", origin), { redirect: "manual" });
+    assert.equal(rewrite.status, 200);
+    const target = await rewrite.json();
+    assert.equal(target.route, "proxy-target");
+    assert.equal(target.q, "example");
+    t.diagnostic(`Query added by Proxy: ${JSON.stringify(target.from)}`);
+  });
+
   for (const path of ["/brand/builder.svg", "/brand/next.svg", "/shape.png", "/_next/image?url=%2Fshape.png&w=256&q=75"]) {
     const response = await fetch(new URL(path, origin));
     assert.equal(response.status, 200);
