@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add `/streaming` (Suspense streaming SSR), `/api/stream` (route handler
+  `ReadableStream`), `/isr` (time-based ISR), and `/isr/on-demand` with
+  `POST /api/revalidate?tag=isr-on-demand` (`revalidateTag`).
+- Extend `scripts/verify.ps1` with streaming timing checks, ISR and on-demand
+  revalidation checks, and a real Server Action POST with same-origin success
+  and cross-origin rejection; add `-SkipServerActions`.
+- Document a feature test matrix and local Builder proxy simulator results.
 - Update vulnerable source-map-js and Zod transitives within their existing
   ranges, and scope minimatch 11.0.1 overrides to its three affected lint-tool
   consumers without changing the Next.js or React pins.

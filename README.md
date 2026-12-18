@@ -2,7 +2,8 @@
 
 A standalone Next.js App Router application for
 [Azure App Service Builder](https://builder.appservice.azure.com/docs/). It combines
-prerendered pages, request-time SSR, dynamic segments, route handlers, a React
+prerendered pages, request-time SSR, streaming SSR and route handlers,
+time-based and on-demand ISR, dynamic segments, route handlers, a React
 Server Action, image optimization, redirects, and a custom not-found page.
 No database, external service, or parent workspace is required.
 
@@ -135,7 +136,9 @@ inside the compute artifact, not only in a separate static output.
 The tests verify the exact startup manifest, prepared output, Server Action
 validation (including the 40-character boundary), and live standalone HTTP
 behavior. They check runtime SSR, JSON handlers, static assets, optimized
-images, proxy headers, redirects, and not-found status codes. The real local
+images, proxy headers, redirects, and not-found status codes. They also check
+that `/api/stream` chunks are not buffered and that tag revalidation refreshes
+`/isr/on-demand`. The real local
 Server Action POST succeeds with matching request origin/forwarded host and
 rejects a mismatch, preserving Next.js's CSRF protection.
 The test decodes the Flight action result and requires the server's explicit
@@ -183,6 +186,16 @@ For a different local port or a deployed URL:
 pwsh -NoProfile -File .\scripts\verify.ps1 -BaseUrl https://your-app-hostname
 ```
 
+The script takes about 20 seconds because it waits for the 10-second ISR
+window. It performs a real Server Action POST by default; add
+`-SkipServerActions` when testing through a proxy that is known to break the
+origin check, so the remaining checks can still run.
+
+To approximate the Builder request path locally, run a Builder proxy
+simulator in front of the standalone server (for example on port 9101,
+targeting `http://127.0.0.1:3000`) and run the script with
+`-BaseUrl http://localhost:9101`.
+
 The HTTP script does not execute browser JavaScript or supply a hosted visitor
 session. Use the app's required sign-in rather than bypassing it.
 For local browser validation, open `/server-action`,
@@ -196,6 +209,11 @@ links, refreshes, the displayed image, and the custom not-found page.
 |---|---|
 | `/` | Prerendered landing page, deployment details, and optimized image |
 | `/dynamic` | Request-time SSR with a new rendered timestamp and runtime marker |
+| `/streaming` | Streaming SSR: the shell flushes immediately and a Suspense section resolves after about 2 s |
+| `/api/stream` | Route handler `ReadableStream` emitting 5 `text/plain` chunks 500 ms apart |
+| `/isr` | Time-based ISR (`export const revalidate = 10`) showing its generation timestamp |
+| `/isr/on-demand` | Page whose timestamp comes from an `unstable_cache` entry tagged `isr-on-demand` |
+| `/api/revalidate?tag=isr-on-demand` | `POST` route handler calling `revalidateTag(tag, { expire: 0 })`; unknown tags return 400 |
 | `/products/widget-1` | Dynamic App Router segment rendering `Widget 1` |
 | `/products/widget-2` | A second valid dynamic segment |
 | `/products/unknown` | HTTP 404 with `Next.js page not found` |
@@ -217,6 +235,83 @@ previously called middleware. The existing header name is intentionally retained
 The form and JSON handlers are public and unauthenticated. The Server Action
 returns a demonstration greeting and does not persist data. It trims input
 and accepts names from 1 to 40 characters. Do not submit sensitive information.
+`/api/revalidate` is also unauthenticated; it only accepts the allowlisted
+`isr-on-demand` tag, so callers can refresh that demo timestamp but nothing else.
+Protect a real revalidation endpoint with a secret or authentication.
+
+## Feature test matrix
+
+`scripts/verify.ps1` checks every row. Builder expectations describe what this
+sample has observed; local and simulator results do not qualify hosted behavior.
+
+| Feature | Route | How verify.ps1 checks it | Builder expectation |
+|---|---|---|---|
+| Prerendered page and JS chunks | `/` | 200, `Next.js App Router is running`, `/_next/static/chunks/` reference | Expected to work |
+| Request-time SSR | `/dynamic` | 200 with page heading | Expected to work |
+| Dynamic segment and real 404 | `/products/widget-1`, `/products/unknown` | 200 `Widget 1`; 404 custom not-found page | Expected to work |
+| JSON route handlers | `/api/health`, `/api/version`, `/health` | 200 and expected JSON fields | Expected to work |
+| Proxy (`proxy.js`) header | `/middleware-check` | `x-builder-apps-proxy: active` | Expected to work |
+| Public and optimized images | `/shape.png`, `/_next/image?...` | 200 | Expected to work |
+| Redirect | `/legacy` | 307 with `Location: /` | Expected to work |
+| Custom 404 | `/missing-page` | 404 with custom page | Expected to work |
+| Server Action (same origin) | `/server-action` | Reads the action id from the rendered `$ACTION_n:0` field, POSTs with `Next-Action` and `Origin` = BaseUrl origin, asserts 200 and `Server action received` | Known gap (hosted 16.3.7 returned 500 `E80`); skippable with `-SkipServerActions` |
+| Server Action CSRF rejection | `/server-action` | Same POST with `Origin: https://evil.example` must not succeed (500) | Expected to work |
+| Streaming SSR | `/streaming` | `HttpClient` with `ResponseHeadersRead`: shell marker arrives at least 1 s before the response completes | Untested on Builder |
+| Streaming route handler | `/api/stream` | First chunk arrives at least 1 s before completion; all 5 chunks present | Untested on Builder |
+| Time-based ISR | `/isr` | Two requests in the window share a timestamp; after 11 s a new timestamp appears (stale-while-revalidate) | Untested on Builder |
+| On-demand revalidation | `/isr/on-demand`, `POST /api/revalidate` | Unknown tag returns 400; after `POST ?tag=isr-on-demand` the timestamp changes | Untested on Builder |
+
+ISR and tag revalidation use Next.js's default per-instance file-system cache.
+Set **Maximum replicas = 1** when testing them; with multiple replicas, each
+instance regenerates independently and `POST /api/revalidate` only invalidates
+the replica that receives it. A shared
+[custom cache handler](https://nextjs.org/docs/app/api-reference/config/next-config-js/incrementalCacheHandlerPath)
+is required for multi-replica revalidation. Scale-to-zero also discards the
+regenerated cache, so a cold start serves the build-time page again.
+
+Streaming responses send bytes continuously, well inside Builder's 100 s proxy
+idle timeout. `/api/stream` sets `Cache-Control: no-store, no-transform` and
+`X-Accel-Buffering: no`. The verification requests `Accept-Encoding: identity`
+so compression cannot hide buffering.
+
+### Local Builder proxy simulator results
+
+The checks ran on December 18, 2026 against the standalone production build
+(Next.js 16.4.6, Node.js 26.12.1) directly on `http://127.0.0.1:3101` and
+through a local simulator of the Builder request path on `http://localhost:9101`.
+The simulator rewrites `Host` to an internal name, sends the public host only
+in `X-Forwarded-Host`, sets `X-Forwarded-Proto: https`, and pipes responses
+unbuffered.
+
+| Check | Direct | Through simulator |
+|---|---|---|
+| Existing routes, images, proxy header, redirect, 404 | PASS | PASS |
+| Server Action, same origin | PASS (200) | PASS (200) |
+| Server Action, `Origin: https://evil.example` | Rejected (500) | Rejected (500) |
+| `/streaming` shell-to-completion gap | PASS (about 1.9-2.0 s) | PASS (about 1.97 s) |
+| `/api/stream` first-chunk-to-completion gap | PASS (about 2.0 s) | PASS (about 2.0 s) |
+| `/isr` time-based regeneration | PASS | PASS |
+| `/isr/on-demand` tag revalidation | PASS | PASS |
+
+The Server Action passes behind the simulator because Next.js 16 compares the
+`Origin` host with the **first** `X-Forwarded-Host` value, then falls back to
+`Host`. Direct requests with `Origin: https://myapp.builder.example` showed:
+
+| `X-Forwarded-Host` sent to the app | Result |
+|---|---|
+| `myapp.builder.example` | 200 |
+| `myapp.builder.example, adc-internal.builder.invalid:3101` | 200 |
+| `adc-internal.builder.invalid:3101` | 500, action aborted |
+| `adc-internal.builder.invalid:3101, myapp.builder.example` | 500, action aborted |
+| absent (only the internal `Host`) | 500, action aborted |
+
+The hosted `E80` failure therefore means the app did not receive the public
+host as the first `X-Forwarded-Host` value. The correct fix is in the platform
+proxy chain: forward the browser's public host as the first (or only)
+`X-Forwarded-Host` value to the app. Do not set
+`experimental.serverActions.allowedOrigins` to a shared Builder domain or a
+wildcard, and do not remove the origin check: either would accept actions
+posted from other apps on that domain.
 
 ## Hosted qualification and limitations
 
