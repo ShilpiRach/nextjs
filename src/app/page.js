@@ -28,6 +28,10 @@ export default function Home() {
         </Link>
         <Link href="/products/widget-1">Open dynamic segment</Link>
         <Link href="/server-action">Test server action</Link>
+        <Link href="/streaming">Test streaming SSR</Link>
+        <a href="/api/stream">Test streaming route handler</a>
+        <Link href="/isr">Test time-based ISR</Link>
+        <Link href="/isr/on-demand">Test on-demand revalidation</Link>
         <Link href="/middleware-check">Test proxy</Link>
         <Link href="/api/version">View version route</Link>
       </nav>

@@ -132,12 +132,41 @@ test("standalone server serves framework routes, assets, images, and runtime SSR
     ["/products/widget-2", 200, "Widget 2"],
     ["/products/unknown", 404, "Next.js page not found"],
     ["/server-action", 200, "Submit data to the server"],
+    ["/streaming", 200, 'data-streaming="resolved"'],
+    ["/isr", 200, "data-generated-at="],
+    ["/isr/on-demand", 200, "data-generated-at="],
     ["/missing-page", 404, "Next.js page not found"],
   ]) {
     const response = await fetch(new URL(path, origin));
     assert.equal(response.status, status, path);
     assert.ok((await response.text()).includes(expected), path);
   }
+
+  const streamStarted = performance.now();
+  const streamResponse = await fetch(new URL("/api/stream", origin), { headers: { "Accept-Encoding": "identity" } });
+  assert.equal(streamResponse.status, 200);
+  const decoder = new TextDecoder();
+  let streamed = "";
+  let firstChunkAt;
+  for await (const chunk of streamResponse.body) {
+    streamed += decoder.decode(chunk, { stream: true });
+    firstChunkAt ??= performance.now();
+  }
+  assert.deepEqual(streamed.match(/chunk \d of 5/g), [1, 2, 3, 4, 5].map((n) => `chunk ${n} of 5`));
+  assert.ok(performance.now() - firstChunkAt >= 1000,
+    `route handler chunks must not be buffered (first after ${Math.round(firstChunkAt - streamStarted)} ms)`);
+
+  const generatedAt = async () =>
+    (await (await fetch(new URL("/isr/on-demand", origin))).text()).match(/data-generated-at="([^"]+)"/)?.[1];
+  const cachedAt = await generatedAt();
+  assert.ok(cachedAt);
+  assert.equal(await generatedAt(), cachedAt, "the tagged page must be served from cache");
+  const rejectedTag = await fetch(new URL("/api/revalidate?tag=not-allowed", origin), { method: "POST" });
+  assert.equal(rejectedTag.status, 400);
+  const revalidated = await fetch(new URL("/api/revalidate?tag=isr-on-demand", origin), { method: "POST" });
+  assert.equal(revalidated.status, 200);
+  assert.equal((await revalidated.json()).revalidated, true);
+  assert.notEqual(await generatedAt(), cachedAt, "revalidateTag must regenerate the tagged page");
   for (const path of ["/api/health", "/health"]) {
     const response = await fetch(new URL(path, origin));
     assert.equal(response.status, 200);
